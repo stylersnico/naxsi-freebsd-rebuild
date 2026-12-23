@@ -1,0 +1,16 @@
+# pkg trigger: at the end of any pkg transaction in which a package installs
+# files in the nginx modules directory (an nginx-full upgrade or reinstall),
+# rebuild the patched naxsi module for the installed nginx and switch nginx
+# to it (binary upgrade, no reload).
+# Note: pkg 2.9 matches "path" on the directories of the installed files;
+# a path_glob on /usr/local/sbin/nginx did not fire (tested 2026-12-12).
+# Install to /usr/local/share/pkg/triggers/naxsi-rebuild.ucl (see README.md).
+path: [ "/usr/local/libexec/nginx" ]
+trigger: {
+	type: lua
+	sandbox: false
+	script: <<EOS
+print("naxsi-rebuild: nginx package changed, checking the patched naxsi module")
+pkg.exec({"/usr/local/sbin/naxsi-rebuild"})
+EOS
+}
