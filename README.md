@@ -1,25 +1,31 @@
 # naxsi rebuild for nginx on FreeBSD
 
 Builds [naxsi](https://github.com/wargio/naxsi) as a dynamic module for the **exact nginx version installed by pkg**
-(`www/nginx-full`), applies the patches in `patches/`, and moves nginx to it with a binary upgrade. A pkg trigger
-rebuilds it after every nginx upgrade.
+(`www/nginx-full`) and moves nginx to it with a binary upgrade. A pkg trigger rebuilds it after every
+nginx upgrade.
+
+**The source is [my patched fork](https://github.com/stylersnico/naxsi/tree/release-1.8-patched), until upstream is
+fixed.** It is naxsi 1.8 plus the fixes listed in
+[PATCHES.md](https://github.com/stylersnico/naxsi/blob/release-1.8-patched/PATCHES.md). When an upstream release has
+them, `naxsi-build.conf` goes back to it.
 
 Debian version: [stylersnico/naxsi-debian-rebuild](https://github.com/stylersnico/naxsi-debian-rebuild).
 
 ## Why
 
 - The naxsi module of `www/nginx-full` lags behind upstream (1.6 when this was written, upstream 1.8).
-- Every naxsi version up to 1.8 leaks one client connection per blocked request (`0001`, see [Patches](#patches)):
-  here, 21,000 stuck sockets and 1.4 GB of worker memory after two days.
+- naxsi 1.8, the last release, has bugs that are not fixed upstream (see [Fixes and tests](#fixes-and-tests)). The
+  connection leak alone left 21,000 stuck sockets and 1.4 GB of worker memory after two days here.
 
-In production since December 2026 on FreeBSD 15.1, nginx 1.30.x (`latest` pkg branch).
+In production since December 2026 on FreeBSD 15.1, nginx 1.30.x (`latest` pkg branch), with the leak and FreeBSD fixes;
+the two others are not in production yet.
 
 ## How it works
 
-- Downloads the nginx source of the installed version (checked with `gpgv`) and the naxsi release (pinned SHA-256),
-  applies `patches/*.patch`, builds with `./configure --with-compat`.
+- Downloads the nginx source of the installed version (checked with `gpgv`) and the naxsi source (pinned SHA-256),
+  builds with `./configure --with-compat`.
 - nginx loads naxsi through a symlink, `/usr/local/libexec/nginx-naxsi/ngx_http_naxsi_module.so`. If the build or
-  `nginx -t` fails, it points back to the package module: nginx keeps starting, without the patches (error logged).
+  `nginx -t` fails, it points back to the package module: nginx keeps starting, without the fixes (error logged).
 - Moves nginx to the new module with a binary upgrade (`USR2`), and keeps the old master if the new one is unhealthy.
   Never a reload: swapping a module with a reload crashes every worker (nginx `dlopen()`s modules `RTLD_GLOBAL`).
 - Spots a master still running an old binary by inode (pkg sets the binary mtime to the package build time).
@@ -31,7 +37,6 @@ pkg install gnupg pcre2
 install -m 0755 naxsi-rebuild.sh /usr/local/sbin/naxsi-rebuild
 mkdir -p /usr/local/etc/naxsi-build/patches
 install -m 0644 naxsi-build.conf /usr/local/etc/naxsi-build/
-install -m 0644 patches/*.patch /usr/local/etc/naxsi-build/patches/
 install -m 0644 naxsi-rebuild.ucl /usr/local/share/pkg/triggers/
 ```
 
@@ -46,24 +51,40 @@ load_module /usr/local/libexec/nginx-naxsi/ngx_http_naxsi_module.so;
 
 ```sh
 naxsi-rebuild          # build, switch the symlink, binary upgrade
-naxsi-rebuild check    # OK: nginx <version> with naxsi <version> + patches (<hash>)
+naxsi-rebuild check    # OK: nginx <version> with naxsi <version>
 ```
 
 `naxsi-rebuild check` is meant for monitoring (run as root). Logs go to syslog, tag `naxsi-rebuild`. Another naxsi
-release: set `NAXSI_VERSION` and `NAXSI_SHA256` in `naxsi-build.conf`, then run `naxsi-rebuild`. The pkg trigger
+version: set `NAXSI_VERSION` and `NAXSI_SHA256` in `naxsi-build.conf`, then run `naxsi-rebuild`. The pkg trigger
 fires on any transaction that installs files in `/usr/local/libexec/nginx` (with pkg 2.9, a `path_glob` on the
 binary never fired).
 
-## Patches
+## Upgrade from the version with `patches/`
 
-| Patch | Fix |
+The patches are now in the fork. **Remove the old ones first**, or the build fails and nginx falls back to the package
+module: `rm /usr/local/etc/naxsi-build/patches/000[1-4]-*.patch`, then install the new script and `naxsi-build.conf`,
+and run `naxsi-rebuild`.
+
+## Fixes and tests
+
+| Fix | Upstream status |
 | --- | --- |
-| `0001` | Connection leak: every blocked request kept its client connection open (upstream [PR #257](https://github.com/wargio/naxsi/pull/257)). |
-| `0002` | libinjection: `MSIZE` is a macro on FreeBSD (same fix as the `www/nginx` port). |
-| `0003` | multipart: parts with headers other than Content-Disposition were blocked by rule 13 ([#178](https://github.com/wargio/naxsi/issues/178)). |
-| `0004` | JSON log: full lines flushed in text format. |
+| Connection leak: blocked requests kept their client connection open when the denied page was not sent in one write | [PR #257](https://github.com/wargio/naxsi/pull/257), open |
+| multipart: parts with headers other than Content-Disposition were blocked by rule 13 | [#178](https://github.com/wargio/naxsi/issues/178), open |
+| JSON log: long lines partly written in text format | not fixed |
+| libinjection: does not compile on FreeBSD (`MSIZE` is a macro) | not fixed (patched in the `www/nginx` port) |
 
-Each patch starts with its description. Changing the patches changes the build name, so `naxsi-rebuild` rebuilds.
+- **Made with AI**: fixes, tests and this script by Claude Opus 5.5 and 5.6 (Anthropic) in Claude Code. No human has
+  reviewed the code of the fixes yet.
+- **Fixes tested** on Debian 13, gcc 14.2, nginx 1.30.9, ASan + UBSan: the 760 upstream tests and 3 new ones pass, 0
+  sanitizer reports; leak and JSON log compared with 1.8. Details and limits:
+  [PATCHES.md](https://github.com/stylersnico/naxsi/blob/release-1.8-patched/PATCHES.md).
+- **Script tested**: first build, `check`, local patch with a `USR2` upgrade and wrong checksum, in an isolated folder
+  with the packaged nginx 1.30.9 on FreeBSD 15.1 (clang 19), fallback to the package module included. The fork build has
+  not run in production yet; the pkg trigger has not changed.
+
+To add your own patches, put `*.patch` files in `/usr/local/etc/naxsi-build/patches/`: they are applied on
+top (`-p1`), and changing them triggers a rebuild.
 
 ## License
 

@@ -1,18 +1,18 @@
 #!/bin/sh
 #
 # naxsi-rebuild - build naxsi as a dynamic module for the installed nginx,
-# with the local patches, and point nginx at it.
+# and point nginx at it.
 #
-# Why: the naxsi module shipped by www/nginx-full lags behind upstream and
-# leaks one client connection per blocked request (see patches/). This
-# script builds the version set in naxsi-build.conf, with patches applied,
-# for the exact nginx version installed by pkg.
+# Why: the naxsi module shipped by www/nginx-full lags behind upstream, and
+# upstream 1.8 has unfixed bugs. This script builds the source set in
+# naxsi-build.conf (plus patches/*.patch, if any) for the exact nginx version
+# installed by pkg.
 #
 # nginx loads naxsi through a symlink:
 #   load_module /usr/local/libexec/nginx-naxsi/ngx_http_naxsi_module.so;
 # which points either to our build for the installed nginx version, or to
 # the module of the nginx-full package (fallback: always matches the
-# installed nginx, so nginx keeps starting, but without the patches).
+# installed nginx, so nginx keeps starting, but without the fixes).
 #
 # Usage:
 #   naxsi-rebuild          build if needed, switch the symlink, and do an
@@ -37,6 +37,9 @@ NGINX=/usr/local/sbin/nginx
 LOCK=/var/run/naxsi-rebuild.lock
 
 . "$ETC/naxsi-build.conf"
+# Source archive of naxsi. Configurations without NAXSI_URL keep building the
+# upstream release.
+: "${NAXSI_URL:=https://github.com/wargio/naxsi/releases/download/$NAXSI_VERSION/naxsi-$NAXSI_VERSION-src-with-deps.tar.gz}"
 
 log() { logger -t naxsi-rebuild -- "$*"; echo "naxsi-rebuild: $*"; }
 err() { logger -p daemon.err -t naxsi-rebuild -- "ERROR: $*"; echo "naxsi-rebuild: ERROR: $*" >&2; }
@@ -46,6 +49,9 @@ ngx_version() { "$NGINX" -v 2>&1 | sed -n 's|^nginx version: nginx/||p'; }
 NGX_VER=$(ngx_version)
 [ -n "$NGX_VER" ] || { err "cannot read the nginx version"; exit 1; }
 PHASH=$(cat "$ETC"/patches/*.patch 2>/dev/null | sha256 -q | cut -c1-12)
+# Shown by check when patches/ adds local patches to the naxsi source.
+LOCAL=""
+[ -z "$(ls "$ETC"/patches/*.patch 2>/dev/null)" ] || LOCAL=" + local patches ($PHASH)"
 KEY="nginx-$NGX_VER-naxsi-$NAXSI_VERSION-$PHASH"
 OUT=$WORK/modules/$KEY.so
 
@@ -103,7 +109,7 @@ if [ "${1:-}" = "check" ]; then
 		echo "naxsi-rebuild: NOT OK: nginx master runs $(loaded_module), expected $OUT"
 		exit 1
 	fi
-	echo "naxsi-rebuild: OK: nginx $NGX_VER with naxsi $NAXSI_VERSION + patches ($PHASH)"
+	echo "naxsi-rebuild: OK: nginx $NGX_VER with naxsi $NAXSI_VERSION$LOCAL"
 	exit 0
 fi
 
@@ -118,7 +124,7 @@ build() {
 	src=$WORK/src/$KEY
 	rm -rf "$src"; mkdir -p "$src"
 	ntar=$WORK/dist/nginx-$NGX_VER.tar.gz
-	xtar=$WORK/dist/naxsi-$NAXSI_VERSION-src-with-deps.tar.gz
+	xtar=$WORK/dist/naxsi-$NAXSI_VERSION.tar.gz
 
 	# nginx source: verified with the nginx.org signing keys (keyring pinned
 	# in $ETC). The cached copy is verified again on every run.
@@ -131,12 +137,11 @@ build() {
 	fi
 
 	# naxsi source: SHA-256 pinned in naxsi-build.conf.
-	[ -f "$xtar" ] || fetch -q -o "$xtar.part" \
-		"https://github.com/wargio/naxsi/releases/download/$NAXSI_VERSION/naxsi-$NAXSI_VERSION-src-with-deps.tar.gz"
+	[ -f "$xtar" ] || fetch -q -o "$xtar.part" "$NAXSI_URL"
 	[ -f "$xtar.part" ] && mv "$xtar.part" "$xtar"
 	if [ "$(sha256 -q "$xtar")" != "$NAXSI_SHA256" ]; then
 		rm -f "$xtar"
-		err "SHA-256 mismatch for naxsi-$NAXSI_VERSION-src-with-deps.tar.gz"; return 1
+		err "SHA-256 mismatch for $NAXSI_URL"; return 1
 	fi
 
 	tar -xzf "$ntar" -C "$src"
@@ -161,7 +166,7 @@ build() {
 	install -m 0644 objs/ngx_http_naxsi_module.so "$OUT.tmp"
 	mv "$OUT.tmp" "$OUT"
 	cd /; rm -rf "$WORK/src"
-	log "built naxsi $NAXSI_VERSION for nginx $NGX_VER ($PHASH)"
+	log "built naxsi $NAXSI_VERSION$LOCAL for nginx $NGX_VER"
 }
 
 switch_to() {
@@ -186,7 +191,7 @@ if [ "$rc" -ne 0 ]; then
 	# nginx (a previous build may be for an older nginx).
 	switch_to "$PORTMOD"
 	if "$NGINX" -t >/dev/null 2>&1; then
-		err "falling back to $PORTMOD: naxsi patches NOT active"
+		err "falling back to $PORTMOD: naxsi fixes NOT active"
 	else
 		err "nginx -t still fails after fallback: $("$NGINX" -t 2>&1 | grep -m1 emerg || true)"
 		exit 1
