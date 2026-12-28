@@ -17,8 +17,8 @@ Debian version: [stylersnico/naxsi-debian-rebuild](https://github.com/stylersnic
 - naxsi 1.8, the last release, has bugs that are not fixed upstream (see [Fixes and tests](#fixes-and-tests)). The
   connection leak alone left 21,000 stuck sockets and 1.4 GB of worker memory after two days here.
 
-In production since December 2026 on FreeBSD 15.1, nginx 1.30.x (`latest` pkg branch), with the leak and FreeBSD fixes;
-the two others are not in production yet.
+In production since December 2026 on FreeBSD 15.1, nginx 1.30.x (`latest` pkg branch), with all the fixes since
+December 28.
 
 ## How it works
 
@@ -67,21 +67,24 @@ and run `naxsi-rebuild`.
 
 ## Fixes and tests
 
-| Fix | Upstream status |
+The fork is naxsi 1.8 plus 11 fixes, none merged upstream yet. Full list, severities, tests and limits:
+[PATCHES.md](https://github.com/stylersnico/naxsi/blob/release-1.8-patched/PATCHES.md).
+
+| Fixes in `1.8-p2` | |
 | --- | --- |
-| Connection leak: blocked requests kept their client connection open when the denied page was not sent in one write | [PR #257](https://github.com/wargio/naxsi/pull/257), open |
-| multipart: parts with headers other than Content-Disposition were blocked by rule 13 | [#178](https://github.com/wargio/naxsi/issues/178), open |
-| JSON log: long lines partly written in text format | not fixed |
-| libinjection: does not compile on FreeBSD (`MSIZE` is a macro) | not fixed (patched in the `www/nginx` port) |
+| WAF bypasses | Body of `DELETE`/`GET`/`OPTIONS` never inspected; regex whitelists applied to every zone; JSON values checked under another key; rest of the body skipped after a JSON error (rule 15 whitelisted); multipart `filename=""` (rule 1501 whitelisted) |
+| Robustness | Connection leak on blocked requests ([PR #257](https://github.com/wargio/naxsi/pull/257)); out-of-bounds read; endless loop on a regex that matches an empty string |
+| Others | multipart false positive ([#178](https://github.com/wargio/naxsi/issues/178)); JSON log format; build on FreeBSD |
+
+More requests are inspected than with 1.8: watch the naxsi log for new false positives after the switch.
 
 - **Made with AI**: fixes, tests and this script by Claude Opus 5.5 and 5.6 (Anthropic) in Claude Code. No human has
   reviewed the code of the fixes yet.
-- **Fixes tested** on Debian 13, gcc 14.2, nginx 1.30.9, ASan + UBSan: the 760 upstream tests and 3 new ones pass, 0
-  sanitizer reports; leak and JSON log compared with 1.8. Details and limits:
-  [PATCHES.md](https://github.com/stylersnico/naxsi/blob/release-1.8-patched/PATCHES.md).
+- **Fixes tested** with 792 tests (760 from upstream, 32 new) on Debian 13 (gcc 14.2, ASan + UBSan, 0 reports) and on
+  FreeBSD 15.1 (clang 19), nginx 1.30.9; 1.5 million fuzzed requests without a crash.
 - **Script tested**: first build, `check`, local patch with a `USR2` upgrade and wrong checksum, in an isolated folder
-  with the packaged nginx 1.30.9 on FreeBSD 15.1 (clang 19), fallback to the package module included. The fork build has
-  not run in production yet; the pkg trigger has not changed.
+  with the packaged nginx 1.30.9 on FreeBSD 15.1 (clang 19), fallback to the package module included. In
+  production, the same code was built from the 1.8 release plus patch files; the pkg trigger has not changed.
 
 To add your own patches, put `*.patch` files in `/usr/local/etc/naxsi-build/patches/`: they are applied on
 top (`-p1`), and changing them triggers a rebuild.
