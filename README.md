@@ -78,8 +78,8 @@ The fork is naxsi 1.8 plus 11 fixes, none merged upstream yet. Full list, severi
 
 More requests are inspected than with 1.8: watch the naxsi log for new false positives after the switch.
 
-- **Made with AI**: fixes, tests and this script by Claude Opus 5.5 and 5.6 (Anthropic) in Claude Code. I went over
-  the fixes myself, and the naxsi maintainer approved them on 28 December 2026 in
+- **Made with Claude Code**: I bring the machines, the logic and the tests, Claude (Opus 5.5 and 5.6, Anthropic) writes
+  the code. I went over the fixes myself, and the naxsi maintainer approved them on 28 December 2026 in
   [PR #258](https://github.com/wargio/naxsi/pull/258) (all but the FreeBSD build fix, not merged yet).
 - **Fixes tested** with 792 tests (760 from upstream, 32 new) on Debian 13 (gcc 14.2, ASan + UBSan, 0 reports) and on
   FreeBSD 15.1 (clang 19), nginx 1.30.9; 1.5 million fuzzed requests without a crash.
